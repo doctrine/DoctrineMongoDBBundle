@@ -296,6 +296,25 @@ an explicit ``mappings`` block. Classes with a ``#[Document]``,
 ``#[QueryResultDocument]`` or ``#[File]`` attribute are discovered. Explicit
 mappings keep priority.
 
+.. configuration-block::
+
+    .. code-block:: yaml
+
+        doctrine_mongodb:
+            document_managers:
+                default:
+                    auto_discover_documents: true
+
+    .. code-block:: php
+
+        use Symfony\Config\DoctrineMongodbConfig;
+
+        return static function (DoctrineMongodbConfig $config): void {
+            $config->documentManager('default')
+                ->autoDiscoverDocuments(true)
+            ;
+        };
+
 The option requires Symfony 7.4, doctrine/persistence 4.1 and
 doctrine/mongodb-odm 2.12. Discovery is enabled automatically on the default
 document manager if it uses neither ``mappings`` nor ``auto_mapping``, provided
