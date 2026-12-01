@@ -45,7 +45,7 @@ final class DocumentAutoDiscoveryPass implements CompilerPassInterface
             $classes[$class] = true;
         }
 
-        foreach (array_keys($container->findTaggedServiceIds(self::LOCATOR_TAG)) as $locatorId) {
+        foreach ($container->findTaggedServiceIds(self::LOCATOR_TAG) as $locatorId => $tags) {
             $container->getDefinition($locatorId)->replaceArgument(0, array_keys($classes));
         }
     }
