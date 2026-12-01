@@ -12,6 +12,7 @@ use Doctrine\Bundle\MongoDBBundle\Attribute\MapDocument;
 use Doctrine\Bundle\MongoDBBundle\Command\Encryption\DiagnosticCommand;
 use Doctrine\Bundle\MongoDBBundle\Command\Encryption\DumpFieldsMapCommand;
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\CreateProxyDirectoryPass;
+use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\DocumentAutoDiscoveryPass;
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\ServiceRepositoryCompilerPass;
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\DoctrineMongoDBExtension;
 use Doctrine\Bundle\MongoDBBundle\ManagerRegistry;
@@ -21,10 +22,13 @@ use Doctrine\ODM\MongoDB\Configuration;
 use Doctrine\ODM\MongoDB\DocumentManager;
 use Doctrine\ODM\MongoDB\Mapping\Annotations;
 use Doctrine\ODM\MongoDB\Mapping\Attribute;
+use Doctrine\ODM\MongoDB\Mapping\Driver\AttributeDriver;
+use Doctrine\Persistence\Mapping\Driver\ClassNames;
 use InvalidArgumentException;
 use LogicException;
 use MongoDB\Client;
 use PHPUnit\Framework\Attributes\DataProvider;
+use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 use ProxyManager\Proxy\GhostObjectInterface;
 use ReflectionClass;
@@ -36,6 +40,7 @@ use Symfony\Component\Console\DependencyInjection\ConsoleArgumentValueResolverPa
 use Symfony\Component\DependencyInjection\Alias;
 use Symfony\Component\DependencyInjection\Argument\IteratorArgument;
 use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
+use Symfony\Component\DependencyInjection\Attribute\AutoconfigureResourceTag;
 use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\Compiler\ResolveChildDefinitionsPass;
 use Symfony\Component\DependencyInjection\Compiler\ResolveParameterPlaceHoldersPass;
@@ -218,6 +223,152 @@ class DoctrineMongoDBExtensionTest extends TestCase
         $autoconfigurator($definition, $attribute);
 
         $this->assertSame([['source' => sprintf('with #[%s] attribute', $class)]], $definition->getTag('container.excluded'));
+
+        if (self::supportsDocumentAutoDiscovery()) {
+            $this->assertSame([[]], $definition->getTag(DocumentAutoDiscoveryPass::DOCUMENT_TAG));
+        }
+    }
+
+    public function testAutoDiscoverDocuments(): void
+    {
+        $extension = new DoctrineMongoDBExtension();
+        $container = $this->buildMinimalContainer();
+        $config    = self::buildConfiguration([
+            'document_managers' => ['default' => ['auto_discover_documents' => true]],
+        ]);
+
+        if (! self::supportsDocumentAutoDiscovery()) {
+            $this->expectException(LogicException::class);
+            $this->expectExceptionMessage('The "auto_discover_documents" option requires');
+
+            $extension->load($config, $container);
+
+            return;
+        }
+
+        $extension->load($config, $container);
+
+        $locatorId = 'doctrine_mongodb.odm.default_auto_discover_class_locator';
+        self::assertTrue($container->getDefinition($locatorId)->hasTag(DocumentAutoDiscoveryPass::LOCATOR_TAG));
+
+        $driverDef = $container->getDefinition('doctrine_mongodb.odm.default_auto_discover_metadata_driver');
+        self::assertSame(AttributeDriver::class, $driverDef->getClass());
+        self::assertEquals([new Reference($locatorId)], $driverDef->getArguments());
+
+        self::assertContainsEquals(
+            ['setDefaultDriver', [new Reference('doctrine_mongodb.odm.default_auto_discover_metadata_driver')]],
+            $container->getDefinition('doctrine_mongodb.odm.default_metadata_driver')->getMethodCalls(),
+        );
+    }
+
+    public function testAutoDiscoverDocumentsIsEnabledWhenNoMappingIsConfigured(): void
+    {
+        $container = $this->buildMinimalContainer();
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration(), $container);
+
+        self::assertSame(
+            self::supportsDocumentAutoDiscovery(),
+            $container->hasDefinition('doctrine_mongodb.odm.default_auto_discover_class_locator'),
+        );
+    }
+
+    /** @param array<string, mixed> $documentManagerConfig */
+    #[TestWith([['auto_mapping' => true]])]
+    #[TestWith([['mappings' => ['XmlBundle' => null]]])]
+    #[TestWith([['auto_discover_documents' => false]])]
+    public function testAutoDiscoverDocumentsStaysOff(array $documentManagerConfig): void
+    {
+        $container = $this->getContainer('XmlBundle');
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
+            'document_managers' => ['default' => $documentManagerConfig],
+        ]), $container);
+
+        self::assertFalse($container->hasDefinition('doctrine_mongodb.odm.default_auto_discover_class_locator'));
+    }
+
+    public function testAutoDiscoverDocumentsCannotBeEnabledOnMoreThanOneManager(): void
+    {
+        if (! self::supportsDocumentAutoDiscovery()) {
+            self::markTestSkipped('Auto-discovery requires Symfony 7.4, doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.');
+        }
+
+        $container = $this->buildMinimalContainer();
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('You cannot enable "auto_discover_documents" on more than one manager at the same time (found in "dm1", "dm2")');
+
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
+            'document_managers' => [
+                'dm1' => ['auto_discover_documents' => true],
+                'dm2' => ['auto_discover_documents' => true],
+            ],
+        ]), $container);
+    }
+
+    public function testAutoDiscoverDocumentsIsEnabledImplicitlyOnTheDefaultManager(): void
+    {
+        if (! self::supportsDocumentAutoDiscovery()) {
+            self::markTestSkipped('Auto-discovery requires Symfony 7.4, doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.');
+        }
+
+        $container = $this->buildMinimalContainer();
+
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
+            'document_managers' => [
+                'default' => [],
+                'other' => [],
+            ],
+        ]), $container);
+
+        self::assertTrue($container->hasDefinition('doctrine_mongodb.odm.default_auto_discover_class_locator'));
+        self::assertFalse($container->hasDefinition('doctrine_mongodb.odm.other_auto_discover_class_locator'));
+    }
+
+    public function testAutoDiscoverDocumentsCannotBeEnabledExplicitlyOnASecondManager(): void
+    {
+        if (! self::supportsDocumentAutoDiscovery()) {
+            self::markTestSkipped('Auto-discovery requires Symfony 7.4, doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.');
+        }
+
+        $container = $this->buildMinimalContainer();
+
+        $this->expectException(LogicException::class);
+        $this->expectExceptionMessage('You cannot enable "auto_discover_documents" on more than one manager at the same time (found in "default", "other")');
+
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
+            'document_managers' => [
+                'default' => [],
+                'other' => ['auto_discover_documents' => true],
+            ],
+        ]), $container);
+    }
+
+    public function testAutoDiscoverDocumentsCanBeEnabledOnAnotherManagerWhenDisabledOnTheDefault(): void
+    {
+        if (! self::supportsDocumentAutoDiscovery()) {
+            self::markTestSkipped('Auto-discovery requires Symfony 7.4, doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.');
+        }
+
+        $container = $this->buildMinimalContainer();
+
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
+            'document_managers' => [
+                'default' => ['auto_discover_documents' => false],
+                'other' => ['auto_discover_documents' => true],
+            ],
+        ]), $container);
+
+        self::assertFalse($container->hasDefinition('doctrine_mongodb.odm.default_auto_discover_class_locator'));
+        self::assertTrue($container->hasDefinition('doctrine_mongodb.odm.other_auto_discover_class_locator'));
+    }
+
+    private static function supportsDocumentAutoDiscovery(): bool
+    {
+        /** @phpstan-ignore function.alreadyNarrowedType */
+        return method_exists(ContainerBuilder::class, 'findTaggedResourceIds')
+            && class_exists(AutoconfigureResourceTag::class)
+            && class_exists(ClassNames::class)
+            && (new AttributeDriver(new ClassNames([])))->getPaths() === [];
     }
 
     private function getAttributeAutoconfigurator(ContainerBuilder $container, string $class): callable

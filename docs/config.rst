@@ -286,6 +286,38 @@ The following configuration shows a bunch of mapping examples:
             ;
         }
 
+Document Auto-Discovery
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Setting ``auto_discover_documents: true`` on a document manager registers the
+document classes discovered by the service container scan, removing the need for
+an explicit ``mappings`` block. Classes with a ``#[Document]``,
+``#[EmbeddedDocument]``, ``#[MappedSuperclass]``, ``#[View]``,
+``#[QueryResultDocument]`` or ``#[File]`` attribute are discovered. Explicit
+mappings keep priority.
+
+The option requires Symfony 7.4, doctrine/persistence 4.1 and
+doctrine/mongodb-odm 2.12. Discovery is enabled automatically on the default
+document manager if it uses neither ``mappings`` nor ``auto_mapping``, provided
+these requirements are met. Set it to ``false`` to opt out, or to ``true`` to
+enable it on another document manager.
+
+.. warning::
+
+    Only classes seen by the container scan are discovered. If your
+    ``services.yaml`` still excludes the document directory (the legacy
+    ``exclude: '../src/Document'`` line from older skeletons), those classes
+    will **not** be discovered. Remove the document directory from the
+    ``exclude`` list: documents are automatically excluded from the service
+    container without being hidden from discovery.
+
+.. note::
+
+    The option can only be enabled on one document manager. It is enabled
+    automatically on the default document manager, so enabling it on a second
+    manager throws a ``LogicException``. Set it to ``false`` on the default
+    manager to use another one. To assign documents to specific managers, use
+    explicit ``mappings`` instead.
 
 Custom Types
 ------------
@@ -705,6 +737,12 @@ Full Default Configuration
                     persistent_collection_factory:     ~
                     logging:                           true
                     auto_mapping:                      false
+                    # Registers the document classes discovered by the container scan,
+                    # removing the need for explicit "mappings". When not set on any
+                    # manager, enabled for the default document manager if it uses
+                    # neither "mappings" nor "auto_mapping", provided the feature
+                    # requirements are met.
+                    auto_discover_documents:           ~
                     metadata_cache_driver:
                         type:                 ~
                         class:                ~
@@ -827,6 +865,7 @@ Full Default Configuration
                                            repository-factory=""
                                            logging="true"
                                            auto-mapping="false"
+                                           auto-discover-documents=""
                 >
                     <doctrine:metadata-cache-driver type="">
                         <doctrine:class></doctrine:class>
@@ -890,6 +929,7 @@ Full Default Configuration
                 ->repositoryFactory('')
                 ->logging(true)
                 ->autoMapping(false)
+                ->autoDiscoverDocuments(null)
                 ->metadataCacheDriver()
                     ->type(null)
                     ->class(null)
