@@ -254,7 +254,6 @@ class DoctrineMongoDBExtensionTest extends TestCase
             [
                 [
                     'document_manager' => 'default',
-                    'driver' => 'doctrine_mongodb.odm.default_auto_discover_metadata_driver',
                     'prefixes' => [],
                 ],
             ],
@@ -263,7 +262,7 @@ class DoctrineMongoDBExtensionTest extends TestCase
 
         $driverDef = $container->getDefinition('doctrine_mongodb.odm.default_auto_discover_metadata_driver');
         self::assertSame(DiscoveryAttributeDriver::class, $driverDef->getClass());
-        self::assertEquals([new Reference($locatorId), [], []], $driverDef->getArguments());
+        self::assertEquals([new Reference($locatorId)], $driverDef->getArguments());
 
         self::assertContainsEquals(
             ['setDefaultDriver', [new Reference('doctrine_mongodb.odm.default_auto_discover_metadata_driver')]],
@@ -305,7 +304,7 @@ class DoctrineMongoDBExtensionTest extends TestCase
         $container = $this->buildMinimalContainer();
 
         $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('You cannot enable "auto_discover_documents" on more than one manager at the same time (found in "dm1", "dm2")');
+        $this->expectExceptionMessage('You cannot enable "auto_discover_documents" without a discovery prefix on more than one manager (found in "dm1", "dm2")');
 
         (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
             'document_managers' => [
@@ -313,6 +312,8 @@ class DoctrineMongoDBExtensionTest extends TestCase
                 'dm2' => ['auto_discover_documents' => true],
             ],
         ]), $container);
+
+        (new DocumentAutoDiscoveryPass())->process($container);
     }
 
     public function testAutoDiscoverDocumentsIsNotEnabledImplicitlyWithSeveralManagers(): void
@@ -365,20 +366,12 @@ class DoctrineMongoDBExtensionTest extends TestCase
         ]), $container);
 
         self::assertSame(
-            [['document_manager' => 'legacy', 'driver' => 'doctrine_mongodb.odm.legacy_auto_discover_metadata_driver', 'prefixes' => ['App\\Legacy\\']]],
+            [['document_manager' => 'legacy', 'prefixes' => ['App\\Legacy\\']]],
             $container->getDefinition('doctrine_mongodb.odm.legacy_auto_discover_class_locator')->getTag(DocumentAutoDiscoveryPass::LOCATOR_TAG),
         );
         self::assertSame(
-            [['document_manager' => 'reporting', 'driver' => 'doctrine_mongodb.odm.reporting_auto_discover_metadata_driver', 'prefixes' => ['App\\Reporting\\']]],
+            [['document_manager' => 'reporting', 'prefixes' => ['App\\Reporting\\']]],
             $container->getDefinition('doctrine_mongodb.odm.reporting_auto_discover_class_locator')->getTag(DocumentAutoDiscoveryPass::LOCATOR_TAG),
-        );
-        self::assertEquals(
-            ['App\\Legacy\\'],
-            $container->getDefinition('doctrine_mongodb.odm.legacy_auto_discover_metadata_driver')->getArgument(2),
-        );
-        self::assertEquals(
-            ['App\\Reporting\\'],
-            $container->getDefinition('doctrine_mongodb.odm.reporting_auto_discover_metadata_driver')->getArgument(2),
         );
     }
 

@@ -4,51 +4,57 @@ declare(strict_types=1);
 
 namespace Doctrine\Bundle\MongoDBBundle\Mapping\Driver;
 
+use Doctrine\ODM\MongoDB\Mapping\Annotations\EmbeddedDocument as EmbeddedDocumentAnnotation;
+use Doctrine\ODM\MongoDB\Mapping\Annotations\MappedSuperclass as MappedSuperclassAnnotation;
+use Doctrine\ODM\MongoDB\Mapping\Attribute\EmbeddedDocument as EmbeddedDocumentAttribute;
+use Doctrine\ODM\MongoDB\Mapping\Attribute\MappedSuperclass as MappedSuperclassAttribute;
 use Doctrine\ODM\MongoDB\Mapping\Driver\AttributeDriver;
-use Doctrine\Persistence\Mapping\Driver\ClassLocator;
+use Doctrine\Persistence\Mapping\Driver\ClassNames;
+use ReflectionClass;
 
-use function str_starts_with;
+use function array_fill_keys;
+use function is_a;
 
 /**
- * Attribute driver that only discovers the classes covered by the prefixes
- * declared by its document manager, and ignores the classes explicitly mapped
- * by another document manager.
+ * Attribute driver that only claims the classes listed in the locator, and
+ * keeps embedded documents and mapped superclasses shareable.
  *
  * @internal
  */
 final class DiscoveryAttributeDriver extends AttributeDriver
 {
-    /**
-     * @param list<string> $excludedPrefixes
-     * @param list<string> $includedPrefixes
-     */
-    public function __construct(
-        ClassLocator $locator,
-        private readonly array $excludedPrefixes = [],
-        private readonly array $includedPrefixes = [],
-    ) {
+    /** @var array<class-string, true> */
+    private readonly array $locatorClasses;
+
+    public function __construct(ClassNames $locator)
+    {
         parent::__construct($locator);
+
+        $this->locatorClasses = array_fill_keys($locator->getClassNames(), true);
     }
 
     /** @param class-string $className */
     public function isTransient(mixed $className): bool
     {
-        if ($this->includedPrefixes !== [] && ! self::startsWithAny($className, $this->includedPrefixes)) {
-            return true;
+        if (isset($this->locatorClasses[$className])) {
+            return false;
         }
 
-        if (self::startsWithAny($className, $this->excludedPrefixes)) {
-            return true;
-        }
-
-        return parent::isTransient($className);
+        return ! $this->isShared($className);
     }
 
-    /** @param list<string> $prefixes */
-    private static function startsWithAny(string $className, array $prefixes): bool
+    /** @param class-string $className */
+    private function isShared(string $className): bool
     {
-        foreach ($prefixes as $prefix) {
-            if (str_starts_with($className, $prefix)) {
+        foreach ((new ReflectionClass($className))->getAttributes() as $attribute) {
+            $name = $attribute->getName();
+
+            if (
+                is_a($name, EmbeddedDocumentAttribute::class, true)
+                || is_a($name, MappedSuperclassAttribute::class, true)
+                || is_a($name, EmbeddedDocumentAnnotation::class, true)
+                || is_a($name, MappedSuperclassAnnotation::class, true)
+            ) {
                 return true;
             }
         }
