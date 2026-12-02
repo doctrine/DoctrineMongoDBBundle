@@ -13,6 +13,7 @@ use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\FixturesCompilerP
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\ServiceRepositoryCompilerPass;
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\TypeProviderPass;
 use Doctrine\Bundle\MongoDBBundle\Fixture\ODMFixtureInterface;
+use Doctrine\Bundle\MongoDBBundle\Mapping\Driver\DiscoveryAttributeDriver;
 use Doctrine\Bundle\MongoDBBundle\Mapping\Driver\XmlDriver;
 use Doctrine\Bundle\MongoDBBundle\Repository\ServiceDocumentRepositoryInterface;
 use Doctrine\Common\DataFixtures\Loader as DataFixturesLoader;
@@ -59,6 +60,7 @@ use function array_diff_key;
 use function array_flip;
 use function array_key_first;
 use function array_keys;
+use function array_map;
 use function array_merge;
 use function array_replace;
 use function array_values;
@@ -70,12 +72,15 @@ use function glob;
 use function implode;
 use function in_array;
 use function interface_exists;
+use function is_array;
 use function is_dir;
+use function is_string;
 use function json_encode;
 use function method_exists;
 use function realpath;
 use function sprintf;
 use function str_contains;
+use function str_ends_with;
 
 use const GLOB_NOSORT;
 
@@ -419,29 +424,36 @@ class DoctrineMongoDBExtension extends Extension
     }
 
     /**
-     * Every document manager with auto-discovery enabled receives the same class
-     * list, so only one of them can rely on it.
+     * Managers with discovery mappings are scoped to their prefixes. Only one
+     * manager can discover the classes that no prefix covers, since they would
+     * otherwise all receive the same class list.
      *
      * @param array<string, array<string, mixed>> $managerConfigs
      *
      * @throws LogicException
      */
-    private function validateAutoDiscoverDocuments(array $managerConfigs, string|null $defaultDocumentManager): void
+    private function validateAutoDiscoverDocuments(array $managerConfigs, ContainerBuilder $container): void
     {
         if (self::missingDocumentAutoDiscoveryRequirement() !== null) {
             // The requirement error is reported when the option is enabled.
             return;
         }
 
-        $discoveringManagers = [];
+        $singleDocumentManager = count($managerConfigs) === 1;
+        $unscopedManagers      = [];
         foreach ($managerConfigs as $name => $manager) {
-            if ($this->isDocumentAutoDiscoveryEnabled($manager, $name, $defaultDocumentManager)) {
-                $discoveringManagers[] = $name;
+            $discoveryPrefixes = $this->separateDiscoveryMappings($name, $manager['mappings'], $container)[0];
+            if (! $this->isDocumentAutoDiscoveryEnabled($manager, $name, $discoveryPrefixes, $singleDocumentManager)) {
+                continue;
+            }
+
+            if ($discoveryPrefixes === []) {
+                $unscopedManagers[] = $name;
             }
         }
 
-        if (count($discoveringManagers) > 1) {
-            throw new LogicException(sprintf('You cannot enable "auto_discover_documents" on more than one manager at the same time (found in "%s").', implode('", "', $discoveringManagers)));
+        if (count($unscopedManagers) > 1) {
+            throw new LogicException(sprintf('You cannot enable "auto_discover_documents" on more than one manager at the same time (found in "%s").', implode('", "', $unscopedManagers)));
         }
     }
 
@@ -516,7 +528,7 @@ class DoctrineMongoDBExtension extends Extension
 
         $config['document_managers'] = $this->fixManagersAutoMappings($config['document_managers'], $container->getParameter('kernel.bundles'));
 
-        $this->validateAutoDiscoverDocuments($config['document_managers'], $config['default_document_manager']);
+        $this->validateAutoDiscoverDocuments($config['document_managers'], $container);
 
         // load the document managers
         $this->loadDocumentManagers(
@@ -654,10 +666,14 @@ class DoctrineMongoDBExtension extends Extension
      */
     protected function loadDocumentManagers(array $dmConfigs, string|null $defaultDM, string $defaultDB, ContainerBuilder $container, ?string $lazyObjectSetter = null, array $connections = []): void
     {
+        $singleDocumentManager = count($dmConfigs) === 1;
+
         $dms             = [];
         $metadataDrivers = [];
         foreach ($dmConfigs as $name => $documentManager) {
-            $documentManager['name'] = $name;
+            $documentManager['name']                           = $name;
+            [$discoveryPrefixes, $documentManager['mappings']] = $this->separateDiscoveryMappings($name, $documentManager['mappings'], $container);
+
             $this->loadDocumentManager(
                 $documentManager,
                 $defaultDM,
@@ -667,8 +683,8 @@ class DoctrineMongoDBExtension extends Extension
                 $connections,
             );
 
-            if ($this->isDocumentAutoDiscoveryEnabled($documentManager, $name, $defaultDM)) {
-                $this->registerDocumentAutoDiscoveryDriver($documentManager, $container);
+            if ($this->isDocumentAutoDiscoveryEnabled($documentManager, $name, $discoveryPrefixes, $singleDocumentManager)) {
+                $this->registerDocumentAutoDiscoveryDriver($documentManager, $container, $discoveryPrefixes);
             }
 
             $dms[$name]             = sprintf('doctrine_mongodb.odm.%s_document_manager', $name);
@@ -1063,18 +1079,108 @@ class DoctrineMongoDBExtension extends Extension
         $this->registerMappingDrivers($documentManager, $container);
     }
 
-    /** @param array<string, mixed> $documentManager */
-    private function isDocumentAutoDiscoveryEnabled(array $documentManager, string $managerName, string|null $defaultDocumentManager): bool
-    {
-        return $documentManager['auto_discover_documents']
-            ?? ($managerName === $defaultDocumentManager
-                && $documentManager['mappings'] === []
-                && ! $documentManager['auto_mapping']
-                && self::missingDocumentAutoDiscoveryRequirement() === null);
+    /**
+     * @param array<string, mixed> $documentManager
+     * @param list<string>         $discoveryPrefixes
+     */
+    private function isDocumentAutoDiscoveryEnabled(
+        array $documentManager,
+        string $managerName,
+        array $discoveryPrefixes,
+        bool $singleDocumentManager,
+    ): bool {
+        $autoDiscover = $documentManager['auto_discover_documents'];
+
+        if ($autoDiscover === false) {
+            if ($discoveryPrefixes !== []) {
+                throw new InvalidArgumentException(sprintf('The discovery mappings of the "%s" document manager require "auto_discover_documents" to be enabled.', $managerName));
+            }
+
+            return false;
+        }
+
+        if ($autoDiscover === true || $discoveryPrefixes !== []) {
+            return true;
+        }
+
+        return $singleDocumentManager
+            && $documentManager['mappings'] === []
+            && ! $documentManager['auto_mapping']
+            && self::missingDocumentAutoDiscoveryRequirement() === null;
     }
 
-    /** @param array<string, mixed> $documentManager A configured document manager */
-    private function registerDocumentAutoDiscoveryDriver(array $documentManager, ContainerBuilder $container): void
+    /**
+     * A mapping without "dir" is a discovery mapping: its key or "prefix" option
+     * declares a namespace whose documents are discovered by the manager.
+     *
+     * @param array<string, mixed> $mappings
+     *
+     * @return array{list<string>, array<string, mixed>} The discovery prefixes and the remaining mappings.
+     */
+    private function separateDiscoveryMappings(string $managerName, array $mappings, ContainerBuilder $container): array
+    {
+        $bundles     = $container->getParameter('kernel.bundles');
+        $bundleNames = is_array($bundles)
+            ? array_map(static fn (mixed $name): string => (string) $name, array_keys($bundles))
+            : [];
+
+        $prefixes = [];
+        foreach ($mappings as $name => $mappingConfig) {
+            $mapping = (array) $mappingConfig;
+
+            if (($mapping['mapping'] ?? true) === false) {
+                continue;
+            }
+
+            $dir = $mapping['dir'] ?? false;
+            if (is_string($dir) && $dir !== '') {
+                continue;
+            }
+
+            if (($mapping['is_bundle'] ?? null) === true) {
+                continue;
+            }
+
+            $mappingName = (string) $name;
+            $prefix      = $mapping['prefix'] ?? false;
+            if (! is_string($prefix) || $prefix === '') {
+                if (! str_contains($mappingName, '\\')) {
+                    continue;
+                }
+
+                if (! str_ends_with($mappingName, '\\')) {
+                    throw new InvalidArgumentException(sprintf('The discovery mapping "%s" of the "%s" document manager must end with a backslash.', $mappingName, $managerName));
+                }
+
+                $prefix = $mappingName;
+            } elseif (in_array($mappingName, $bundleNames, true)) {
+                continue;
+            } elseif (! str_ends_with($prefix, '\\')) {
+                throw new InvalidArgumentException(sprintf('The discovery mapping "%s" of the "%s" document manager must end with a backslash.', $mappingName, $managerName));
+            }
+
+            $type = $mapping['type'] ?? false;
+            if ($type !== false && $type !== 'attribute') {
+                throw new InvalidArgumentException(sprintf('The discovery mapping "%s" of the "%s" document manager must use the "attribute" type.', $mappingName, $managerName));
+            }
+
+            $prefix = $container->getParameterBag()->resolveValue($prefix);
+            if (! is_string($prefix) || $prefix === '') {
+                continue;
+            }
+
+            $prefixes[] = $prefix;
+            unset($mappings[$name]);
+        }
+
+        return [$prefixes, $mappings];
+    }
+
+    /**
+     * @param array<string, mixed> $documentManager   A configured document manager
+     * @param list<string>         $discoveryPrefixes The prefixes declared by the discovery mappings
+     */
+    private function registerDocumentAutoDiscoveryDriver(array $documentManager, ContainerBuilder $container, array $discoveryPrefixes): void
     {
         $missingRequirement = self::missingDocumentAutoDiscoveryRequirement();
         if ($missingRequirement !== null) {
@@ -1082,12 +1188,16 @@ class DoctrineMongoDBExtension extends Extension
         }
 
         $locatorId  = $this->getObjectManagerElementName($documentManager['name'] . '_auto_discover_class_locator');
+        $driverId   = $this->getObjectManagerElementName($documentManager['name'] . '_auto_discover_metadata_driver');
         $locatorDef = new Definition(ClassNames::class, [[]]);
-        $locatorDef->addTag(DocumentAutoDiscoveryPass::LOCATOR_TAG);
+        $locatorDef->addTag(DocumentAutoDiscoveryPass::LOCATOR_TAG, [
+            'document_manager' => $documentManager['name'],
+            'driver' => $driverId,
+            'prefixes' => $discoveryPrefixes,
+        ]);
         $container->setDefinition($locatorId, $locatorDef);
 
-        $driverId = $this->getObjectManagerElementName($documentManager['name'] . '_auto_discover_metadata_driver');
-        $container->setDefinition($driverId, new Definition(AttributeDriver::class, [new Reference($locatorId)]));
+        $container->setDefinition($driverId, new Definition(DiscoveryAttributeDriver::class, [new Reference($locatorId), [], $discoveryPrefixes]));
 
         $container->getDefinition($this->getObjectManagerElementName($documentManager['name'] . '_metadata_driver'))
             ->addMethodCall('setDefaultDriver', [new Reference($driverId)]);

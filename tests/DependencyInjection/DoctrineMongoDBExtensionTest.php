@@ -16,6 +16,7 @@ use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\DocumentAutoDisco
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\ServiceRepositoryCompilerPass;
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\DoctrineMongoDBExtension;
 use Doctrine\Bundle\MongoDBBundle\ManagerRegistry;
+use Doctrine\Bundle\MongoDBBundle\Mapping\Driver\DiscoveryAttributeDriver;
 use Doctrine\Bundle\MongoDBBundle\Tests\DependencyInjection\Fixtures\Bundles\AttributesBundle\Document\TestDocument;
 use Doctrine\Bundle\MongoDBBundle\Tests\DependencyInjection\Fixtures\Bundles\DocumentListenerBundle\EventListener\TestAttributeListener;
 use Doctrine\ODM\MongoDB\Configuration;
@@ -249,11 +250,20 @@ class DoctrineMongoDBExtensionTest extends TestCase
         $extension->load($config, $container);
 
         $locatorId = 'doctrine_mongodb.odm.default_auto_discover_class_locator';
-        self::assertTrue($container->getDefinition($locatorId)->hasTag(DocumentAutoDiscoveryPass::LOCATOR_TAG));
+        self::assertSame(
+            [
+                [
+                    'document_manager' => 'default',
+                    'driver' => 'doctrine_mongodb.odm.default_auto_discover_metadata_driver',
+                    'prefixes' => [],
+                ],
+            ],
+            $container->getDefinition($locatorId)->getTag(DocumentAutoDiscoveryPass::LOCATOR_TAG),
+        );
 
         $driverDef = $container->getDefinition('doctrine_mongodb.odm.default_auto_discover_metadata_driver');
-        self::assertSame(AttributeDriver::class, $driverDef->getClass());
-        self::assertEquals([new Reference($locatorId)], $driverDef->getArguments());
+        self::assertSame(DiscoveryAttributeDriver::class, $driverDef->getClass());
+        self::assertEquals([new Reference($locatorId), [], []], $driverDef->getArguments());
 
         self::assertContainsEquals(
             ['setDefaultDriver', [new Reference('doctrine_mongodb.odm.default_auto_discover_metadata_driver')]],
@@ -305,12 +315,8 @@ class DoctrineMongoDBExtensionTest extends TestCase
         ]), $container);
     }
 
-    public function testAutoDiscoverDocumentsIsEnabledImplicitlyOnTheDefaultManager(): void
+    public function testAutoDiscoverDocumentsIsNotEnabledImplicitlyWithSeveralManagers(): void
     {
-        if (! self::supportsDocumentAutoDiscovery()) {
-            self::markTestSkipped('Auto-discovery requires Symfony 7.4, doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.');
-        }
-
         $container = $this->buildMinimalContainer();
 
         (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
@@ -320,11 +326,11 @@ class DoctrineMongoDBExtensionTest extends TestCase
             ],
         ]), $container);
 
-        self::assertTrue($container->hasDefinition('doctrine_mongodb.odm.default_auto_discover_class_locator'));
+        self::assertFalse($container->hasDefinition('doctrine_mongodb.odm.default_auto_discover_class_locator'));
         self::assertFalse($container->hasDefinition('doctrine_mongodb.odm.other_auto_discover_class_locator'));
     }
 
-    public function testAutoDiscoverDocumentsCannotBeEnabledExplicitlyOnASecondManager(): void
+    public function testAutoDiscoverDocumentsCanBeEnabledExplicitlyOnOneManagerWithSeveralManagers(): void
     {
         if (! self::supportsDocumentAutoDiscovery()) {
             self::markTestSkipped('Auto-discovery requires Symfony 7.4, doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.');
@@ -332,13 +338,77 @@ class DoctrineMongoDBExtensionTest extends TestCase
 
         $container = $this->buildMinimalContainer();
 
-        $this->expectException(LogicException::class);
-        $this->expectExceptionMessage('You cannot enable "auto_discover_documents" on more than one manager at the same time (found in "default", "other")');
-
         (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
             'document_managers' => [
                 'default' => [],
                 'other' => ['auto_discover_documents' => true],
+            ],
+        ]), $container);
+
+        self::assertFalse($container->hasDefinition('doctrine_mongodb.odm.default_auto_discover_class_locator'));
+        self::assertTrue($container->hasDefinition('doctrine_mongodb.odm.other_auto_discover_class_locator'));
+    }
+
+    public function testDiscoveryMappingsEnableAutoDiscoveryForTheirPrefixes(): void
+    {
+        if (! self::supportsDocumentAutoDiscovery()) {
+            self::markTestSkipped('Auto-discovery requires Symfony 7.4, doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.');
+        }
+
+        $container = $this->buildMinimalContainer();
+
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
+            'document_managers' => [
+                'legacy' => ['mappings' => ['App\\Legacy\\' => null]],
+                'reporting' => ['mappings' => ['App\\Reporting\\' => null]],
+            ],
+        ]), $container);
+
+        self::assertSame(
+            [['document_manager' => 'legacy', 'driver' => 'doctrine_mongodb.odm.legacy_auto_discover_metadata_driver', 'prefixes' => ['App\\Legacy\\']]],
+            $container->getDefinition('doctrine_mongodb.odm.legacy_auto_discover_class_locator')->getTag(DocumentAutoDiscoveryPass::LOCATOR_TAG),
+        );
+        self::assertSame(
+            [['document_manager' => 'reporting', 'driver' => 'doctrine_mongodb.odm.reporting_auto_discover_metadata_driver', 'prefixes' => ['App\\Reporting\\']]],
+            $container->getDefinition('doctrine_mongodb.odm.reporting_auto_discover_class_locator')->getTag(DocumentAutoDiscoveryPass::LOCATOR_TAG),
+        );
+        self::assertEquals(
+            ['App\\Legacy\\'],
+            $container->getDefinition('doctrine_mongodb.odm.legacy_auto_discover_metadata_driver')->getArgument(2),
+        );
+        self::assertEquals(
+            ['App\\Reporting\\'],
+            $container->getDefinition('doctrine_mongodb.odm.reporting_auto_discover_metadata_driver')->getArgument(2),
+        );
+    }
+
+    public function testDiscoveryMappingKeysRequireATrailingBackslash(): void
+    {
+        $container = $this->buildMinimalContainer();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The discovery mapping "App\Legacy" of the "default" document manager must end with a backslash.');
+
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
+            'document_managers' => [
+                'default' => ['mappings' => ['App\Legacy' => null]],
+            ],
+        ]), $container);
+    }
+
+    public function testDiscoveryMappingsRequireAutoDiscoveryToBeEnabled(): void
+    {
+        $container = $this->buildMinimalContainer();
+
+        $this->expectException(InvalidArgumentException::class);
+        $this->expectExceptionMessage('The discovery mappings of the "default" document manager require "auto_discover_documents" to be enabled.');
+
+        (new DoctrineMongoDBExtension())->load(self::buildConfiguration([
+            'document_managers' => [
+                'default' => [
+                    'auto_discover_documents' => false,
+                    'mappings' => ['App\\Legacy\\' => null],
+                ],
             ],
         ]), $container);
     }

@@ -289,54 +289,49 @@ The following configuration shows a bunch of mapping examples:
 Document Auto-Discovery
 ~~~~~~~~~~~~~~~~~~~~~~~
 
-Setting ``auto_discover_documents: true`` on a document manager registers the
-document classes discovered by the service container scan, removing the need for
-an explicit ``mappings`` block. Classes with a ``#[Document]``,
-``#[EmbeddedDocument]``, ``#[MappedSuperclass]``, ``#[View]``,
-``#[QueryResultDocument]`` or ``#[File]`` attribute are discovered. Explicit
-mappings keep priority.
+Setting ``auto_discover_documents: true`` registers the documents found by the
+service container scan, without a ``mappings`` block. Classes with a
+``#[Document]`` attribute are discovered, including embedded documents, mapped
+superclasses, views, query result documents and files. Explicit mappings keep
+priority.
 
-.. configuration-block::
+.. code-block:: yaml
 
-    .. code-block:: yaml
+    doctrine_mongodb:
+        document_managers:
+            default:
+                auto_discover_documents: true
 
-        doctrine_mongodb:
-            document_managers:
-                default:
-                    auto_discover_documents: true
+Discovery is enabled automatically when a single document manager is configured
+and uses neither ``mappings`` nor ``auto_mapping``. It requires Symfony 7.4,
+doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.
 
-    .. code-block:: php
+A mapping without ``dir`` scopes the discovery to a prefix, which must end with
+a backslash. Classes mapped explicitly by another manager are excluded. This is
+how to split discovered documents between managers:
 
-        use Symfony\Config\DoctrineMongodbConfig;
+.. code-block:: yaml
 
-        return static function (DoctrineMongodbConfig $config): void {
-            $config->documentManager('default')
-                ->autoDiscoverDocuments(true)
-            ;
-        };
-
-The option requires Symfony 7.4, doctrine/persistence 4.1 and
-doctrine/mongodb-odm 2.12. Discovery is enabled automatically on the default
-document manager if it uses neither ``mappings`` nor ``auto_mapping``, provided
-these requirements are met. Set it to ``false`` to opt out, or to ``true`` to
-enable it on another document manager.
+    doctrine_mongodb:
+        document_managers:
+            legacy:
+                mappings:
+                    'App\Legacy\': ~
+            reporting:
+                mappings:
+                    'App\Reporting\': ~
 
 .. warning::
 
-    Only classes seen by the container scan are discovered. If your
-    ``services.yaml`` still excludes the document directory (the legacy
-    ``exclude: '../src/Document'`` line from older skeletons), those classes
-    will **not** be discovered. Remove the document directory from the
-    ``exclude`` list: documents are automatically excluded from the service
-    container without being hidden from discovery.
+    Only classes seen by the container scan are discovered. Remove the legacy
+    ``exclude: '../src/Document'`` line from ``services.yaml``: documents are
+    excluded from the container automatically.
 
 .. note::
 
-    The option can only be enabled on one document manager. It is enabled
-    automatically on the default document manager, so enabling it on a second
-    manager throws a ``LogicException``. Set it to ``false`` on the default
-    manager to use another one. To assign documents to specific managers, use
-    explicit ``mappings`` instead.
+    Only one document manager can discover the documents that no mapping covers.
+    Enabling ``auto_discover_documents`` without a discovery mapping on several
+    managers throws a ``LogicException``.
 
 Custom Types
 ------------
@@ -756,11 +751,10 @@ Full Default Configuration
                     persistent_collection_factory:     ~
                     logging:                           true
                     auto_mapping:                      false
-                    # Registers the document classes discovered by the container scan,
-                    # removing the need for explicit "mappings". When not set on any
-                    # manager, enabled for the default document manager if it uses
-                    # neither "mappings" nor "auto_mapping", provided the feature
-                    # requirements are met.
+                    # Registers the document classes discovered by the container scan.
+                    # A mapping without "dir" scopes discovery to its prefix. Enabled
+                    # by default for a single document manager without "mappings" or
+                    # "auto_mapping".
                     auto_discover_documents:           ~
                     metadata_cache_driver:
                         type:                 ~
