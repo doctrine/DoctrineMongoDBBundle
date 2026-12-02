@@ -6,22 +6,26 @@ namespace Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler;
 
 use Symfony\Component\DependencyInjection\Compiler\CompilerPassInterface;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
+use Symfony\Component\DependencyInjection\Exception\LogicException;
 
 use function array_filter;
 use function array_keys;
-use function array_unique;
 use function array_values;
 use function assert;
+use function count;
+use function implode;
 use function is_array;
 use function is_string;
 use function method_exists;
 use function sprintf;
 use function str_starts_with;
+use function strlen;
+use function uksort;
 
 /**
  * Fills the ClassNames locators of the auto-discovery metadata drivers with the
- * document classes tagged during the container scan, excluding the classes
- * explicitly mapped by another document manager.
+ * document classes owned by each document manager, and excludes the classes
+ * explicitly mapped by another manager.
  *
  * @internal
  */
@@ -53,47 +57,77 @@ final class DocumentAutoDiscoveryPass implements CompilerPassInterface
             $classes[] = $class;
         }
 
-        $prefixesByManager = $this->getExplicitMappingPrefixes($container);
-        $locators          = [];
+        $locators = [];
         foreach ($container->findTaggedServiceIds(self::LOCATOR_TAG) as $locatorId => $tags) {
             $attributes  = $tags[0] ?? [];
             $managerName = $attributes['document_manager'] ?? null;
-            $driverId    = $attributes['driver'] ?? null;
-            $included    = $attributes['prefixes'] ?? [];
+            $prefixes    = $attributes['prefixes'] ?? [];
 
-            if (! is_string($managerName) || ! is_string($driverId) || ! $container->hasDefinition($driverId) || ! is_array($included)) {
+            if (! is_string($managerName) || ! is_array($prefixes)) {
                 continue;
             }
 
-            $included                        = array_values(array_filter($included, static fn (mixed $prefix): bool => is_string($prefix)));
-            $locators[$locatorId]            = [
+            $locators[$locatorId] = [
                 'manager' => $managerName,
-                'driver' => $driverId,
-                'included' => $included,
+                'prefixes' => array_values(array_filter($prefixes, static fn (mixed $prefix): bool => is_string($prefix))),
             ];
-            $prefixesByManager[$managerName] = array_values(array_unique([
-                ...($prefixesByManager[$managerName] ?? []),
-                ...$included,
-            ]));
+        }
+
+        $explicitPrefixes = $this->getExplicitMappingPrefixes($container);
+
+        $ownerByPrefix = [];
+        foreach ($explicitPrefixes as $managerName => $prefixes) {
+            foreach ($prefixes as $prefix) {
+                $ownerByPrefix[$prefix] ??= $managerName;
+            }
+        }
+
+        foreach ($locators as $locator) {
+            foreach ($locator['prefixes'] as $prefix) {
+                if (isset($ownerByPrefix[$prefix]) && $ownerByPrefix[$prefix] !== $locator['manager']) {
+                    throw new LogicException(sprintf('The discovery prefix "%s" of the "%s" document manager is already mapped by the "%s" document manager.', $prefix, $locator['manager'], $ownerByPrefix[$prefix]));
+                }
+
+                foreach ($explicitPrefixes as $otherManager => $otherPrefixes) {
+                    if ($otherManager === $locator['manager']) {
+                        continue;
+                    }
+
+                    foreach ($otherPrefixes as $otherPrefix) {
+                        if (str_starts_with($prefix, $otherPrefix)) {
+                            throw new LogicException(sprintf('The discovery prefix "%s" of the "%s" document manager is nested in the "%s" prefix of the "%s" document manager.', $prefix, $locator['manager'], $otherPrefix, $otherManager));
+                        }
+                    }
+                }
+
+                $ownerByPrefix[$prefix] = $locator['manager'];
+            }
+        }
+
+        $catchAllManagers = [];
+        foreach ($locators as $locator) {
+            if ($locator['prefixes'] === []) {
+                $catchAllManagers[] = $locator['manager'];
+            }
+        }
+
+        if (count($catchAllManagers) > 1) {
+            throw new LogicException(sprintf('You cannot enable "auto_discover_documents" without a discovery prefix on more than one manager (found in "%s").', implode('", "', $catchAllManagers)));
         }
 
         foreach ($locators as $locatorId => $locator) {
-            $excludedPrefixes = [];
-            foreach ($prefixesByManager as $otherManager => $prefixes) {
-                if ($otherManager === $locator['manager']) {
-                    continue;
-                }
-
-                $excludedPrefixes = [...$excludedPrefixes, ...$prefixes];
+            $ownership = [];
+            foreach ($ownerByPrefix as $prefix => $owner) {
+                $ownership[$prefix] = $owner === $locator['manager'];
             }
 
-            $excludedPrefixes = array_values(array_unique($excludedPrefixes));
+            uksort($ownership, static fn (string $a, string $b): int => strlen($b) <=> strlen($a));
 
-            $container->getDefinition($locator['driver'])->replaceArgument(1, $excludedPrefixes);
+            $catchAll = $locator['prefixes'] === [];
+
             $container->getDefinition($locatorId)->replaceArgument(0, array_values(array_filter(
                 $classes,
-                static fn (string $class): bool => ($locator['included'] === [] || self::startsWithAny($class, $locator['included']))
-                    && ! self::startsWithAny($class, $excludedPrefixes),
+                static fn (string $class): bool => self::isOwned($class, $ownership, $catchAll),
             )));
         }
     }
@@ -133,15 +167,15 @@ final class DocumentAutoDiscoveryPass implements CompilerPassInterface
         return $prefixesByManager;
     }
 
-    /** @param list<string> $prefixes */
-    private static function startsWithAny(string $class, array $prefixes): bool
+    /** @param array<string, bool> $ownership */
+    private static function isOwned(string $class, array $ownership, bool $catchAll): bool
     {
-        foreach ($prefixes as $prefix) {
+        foreach ($ownership as $prefix => $owned) {
             if (str_starts_with($class, $prefix)) {
-                return true;
+                return $owned;
             }
         }
 
-        return false;
+        return $catchAll;
     }
 }

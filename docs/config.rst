@@ -321,6 +321,9 @@ how to split discovered documents between managers:
                 mappings:
                     'App\Reporting\': ~
 
+Embedded documents and mapped superclasses are shared between managers, so
+fields inherited from a mapped superclass remain available.
+
 .. warning::
 
     Only classes seen by the container scan are discovered. Remove the legacy
