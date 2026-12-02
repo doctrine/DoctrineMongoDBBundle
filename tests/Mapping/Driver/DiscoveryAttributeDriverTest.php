@@ -13,8 +13,17 @@ use Doctrine\Persistence\Mapping\Driver\ClassNames;
 use PHPUnit\Framework\Attributes\TestWith;
 use PHPUnit\Framework\TestCase;
 
+use function class_exists;
+
 class DiscoveryAttributeDriverTest extends TestCase
 {
+    protected function setUp(): void
+    {
+        if (! class_exists(ClassNames::class)) {
+            self::markTestSkipped('doctrine/persistence 4.1 is required.');
+        }
+    }
+
     public function testReturnsFalseForClassesInTheLocator(): void
     {
         $driver = new DiscoveryAttributeDriver(new ClassNames([AttributesBundleDocument::class]));
