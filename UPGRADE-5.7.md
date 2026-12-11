@@ -73,3 +73,26 @@ option.
 The `expr` option of `#[MapDocument]` now also accepts a closure. This requires
 `symfony/doctrine-bridge` 8.2 or higher. With older versions, passing a closure
 throws an `InvalidArgumentException`.
+
+Document auto-discovery
+-----------------------
+
+The new `auto_discover_documents` option of a document manager registers the
+document classes found by the service container scan in an attribute metadata
+driver, set as the default driver of the document manager. Explicit mappings
+keep priority.
+
+Discovery is enabled by default when a single document manager is configured
+and uses neither `mappings` nor `auto_mapping`. Document classes with a
+`#[Document]` attribute (or `#[EmbeddedDocument]`, `#[MappedSuperclass]`,
+`#[View]`, `#[QueryResultDocument]` or `#[File]`) that were not mapped before
+are now mapped, and the schema commands and index creation now apply to them.
+Set `auto_discover_documents: false` to restore the previous behavior.
+
+A mapping whose key is a namespace ending with a backslash and without `dir`
+scopes the discovery to this prefix. Classes mapped explicitly by another
+document manager are not discovered twice.
+
+The option requires Symfony 7.4, `doctrine/persistence` 4.1 and
+`doctrine/mongodb-odm` 2.12. Enabling it with older versions throws a
+`LogicException`.
