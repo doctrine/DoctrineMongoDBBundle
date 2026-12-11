@@ -517,7 +517,6 @@ class DoctrineMongoDBExtension extends Extension
         // which RegisterEventListenersAndSubscribersPass reads and orders with sortByConstraints()
         $bridgeOrdersListeners = method_exists(RegisterEventListenersAndSubscribersPass::class, 'sortByConstraints');
 
-        /** @phpstan-ignore argument.type (Needed for the $reflector parameter) */
         $container->registerAttributeForAutoconfiguration(AsDocumentListener::class, static function (ChildDefinition $definition, AsDocumentListener $attribute, ReflectionClass $reflector) use ($bridgeOrdersListeners): void {
             if (! $bridgeOrdersListeners && ($attribute->before !== null || $attribute->after !== null)) {
                 throw new LogicException(sprintf('Using "before" or "after" in #[AsDocumentListener] on "%s" requires symfony/doctrine-bridge 8.2 or higher.', $reflector->getName()));

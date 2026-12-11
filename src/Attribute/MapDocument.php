@@ -43,7 +43,6 @@ class MapDocument extends MapEntity
         }
 
         if (! is_string($message)) {
-            /** @phpstan-ignore argument.type (MapEntity accepts closures since symfony/doctrine-bridge 8.2) */
             parent::__construct($class, $objectManager, $expr, $mapping, $exclude, $stripNull, $id, null, $disabled, $resolver);
 
             return;
@@ -55,7 +54,6 @@ class MapDocument extends MapEntity
             );
         }
 
-        /** @phpstan-ignore argument.type (MapEntity accepts closures since symfony/doctrine-bridge 8.2) */
         parent::__construct($class, $objectManager, $expr, $mapping, $exclude, $stripNull, $id, null, $disabled, $resolver, $message);
     }
 
