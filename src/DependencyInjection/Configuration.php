@@ -191,6 +191,7 @@ class Configuration implements ConfigurationInterface
                             ->scalarNode('repository_factory')->defaultValue('doctrine_mongodb.odm.container_repository_factory')->end()
                             ->scalarNode('persistent_collection_factory')->defaultNull()->end()
                             ->booleanNode('auto_mapping')->defaultFalse()->end()
+                            ->booleanNode('auto_discover_documents')->defaultNull()->info('Registers the document classes discovered by the container scan. A mapping without "dir" scopes discovery to its prefix. Enabled by default for a single document manager without "mappings" or "auto_mapping".')->end()
                             ->arrayNode('filters')
                                 ->useAttributeAsKey('name')
                                 ->prototype('array')
