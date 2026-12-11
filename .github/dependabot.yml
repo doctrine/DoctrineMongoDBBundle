@@ -11,12 +11,18 @@ updates:
         patterns:
           - "doctrine/*"
 
+  # Static analysis tools are pinned in composer.json and updated together
+  # once a month, so analysis results stay reproducible between releases.
   - package-ecosystem: "composer"
     directory: "/"
     schedule:
       interval: "monthly"
     versioning-strategy: increase
     allow:
-      - dependency-name: "phpstan/phpstan"
+      - dependency-name: "phpstan/*"
+    groups:
+      static-analysis:
+        patterns:
+          - "phpstan/*"
     labels:
       - "CI"

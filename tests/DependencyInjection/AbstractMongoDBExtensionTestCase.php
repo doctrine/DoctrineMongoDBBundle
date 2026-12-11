@@ -796,9 +796,8 @@ abstract class AbstractMongoDBExtensionTestCase extends TestCase
             $this->fail("Method '" . $methodName . "' is expected to be called, but it was never called.");
         }
 
-        if ($lastError) {
-            throw $lastError;
-        }
+        // The only way to get here is a failed assertSame() in the loop above
+        throw $lastError;
     }
 
     /**

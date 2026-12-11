@@ -74,3 +74,31 @@ parameters:
         - identifier: function.alreadyNarrowedType
           path: src/ManagerConfigurator.php
           reportUnmatched: false
+
+        # MapEntity accepts closures in $expr since symfony/doctrine-bridge 8.2. With an
+        # older bridge, passing a closure to the parent constructor is an argument.type
+        # error. This entry can be dropped once 8.2 is required.
+        - identifier: argument.type
+          path: src/Attribute/MapDocument.php
+          reportUnmatched: false
+
+        # RegisterEventListenersAndSubscribersPass::sortByConstraints() exists since
+        # symfony/doctrine-bridge 8.2. The method_exists() guard is reported as impossible
+        # with an older version and as always true with 8.2. The registerAttributeForAutoconfiguration()
+        # closure signature only matches the parent type since 8.2. These entries can be
+        # dropped once 8.2 is required.
+        - identifier: function.impossibleType
+          path: src/DependencyInjection/DoctrineMongoDBExtension.php
+          reportUnmatched: false
+        - identifier: function.alreadyNarrowedType
+          path: src/DependencyInjection/DoctrineMongoDBExtension.php
+          reportUnmatched: false
+        - identifier: argument.type
+          path: src/DependencyInjection/DoctrineMongoDBExtension.php
+          reportUnmatched: false
+        - identifier: function.impossibleType
+          path: tests/DependencyInjection/DoctrineMongoDBExtensionTest.php
+          reportUnmatched: false
+        - identifier: function.alreadyNarrowedType
+          path: tests/DependencyInjection/DoctrineMongoDBExtensionTest.php
+          reportUnmatched: false
