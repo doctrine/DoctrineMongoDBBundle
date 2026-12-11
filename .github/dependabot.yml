@@ -20,13 +20,9 @@ updates:
     versioning-strategy: increase
     allow:
       - dependency-name: "phpstan/*"
-      - dependency-name: "doctrine/coding-standard"
-      - dependency-name: "squizlabs/php_codesniffer"
     groups:
       static-analysis:
         patterns:
           - "phpstan/*"
-          - "doctrine/coding-standard"
-          - "squizlabs/php_codesniffer"
     labels:
       - "CI"
