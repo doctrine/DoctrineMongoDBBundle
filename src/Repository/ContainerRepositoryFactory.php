@@ -16,7 +16,7 @@ use RuntimeException;
 
 use function class_exists;
 use function is_a;
-use function spl_object_hash;
+use function spl_object_id;
 use function sprintf;
 
 /**
@@ -81,10 +81,10 @@ final class ContainerRepositoryFactory implements RepositoryFactory
      */
     private function getOrCreateRepository(DocumentManager $documentManager, ClassMetadata $metadata): ObjectRepository
     {
-        $repositoryHash = $metadata->getName() . spl_object_hash($documentManager);
-        if (isset($this->managedRepositories[$repositoryHash])) {
+        $repositoryKey = $metadata->getName() . ':' . spl_object_id($documentManager);
+        if (isset($this->managedRepositories[$repositoryKey])) {
             /** @phpstan-var ObjectRepository<T> */
-            return $this->managedRepositories[$repositoryHash];
+            return $this->managedRepositories[$repositoryKey];
         }
 
         if ($metadata->customRepositoryClassName) {
@@ -97,6 +97,6 @@ final class ContainerRepositoryFactory implements RepositoryFactory
             $repositoryClassName = $documentManager->getConfiguration()->getDefaultDocumentRepositoryClassName();
         }
 
-        return $this->managedRepositories[$repositoryHash] = new $repositoryClassName($documentManager, $documentManager->getUnitOfWork(), $metadata);
+        return $this->managedRepositories[$repositoryKey] = new $repositoryClassName($documentManager, $documentManager->getUnitOfWork(), $metadata);
     }
 }
