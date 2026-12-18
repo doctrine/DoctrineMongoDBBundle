@@ -286,6 +286,55 @@ The following configuration shows a bunch of mapping examples:
             ;
         }
 
+Document Auto-Discovery
+~~~~~~~~~~~~~~~~~~~~~~~
+
+Setting ``auto_discover_documents: true`` registers the documents found by the
+service container scan, without a ``mappings`` block. Classes with a
+``#[Document]`` attribute are discovered, including embedded documents, mapped
+superclasses, views, query result documents and files. Explicit mappings keep
+priority.
+
+.. code-block:: yaml
+
+    doctrine_mongodb:
+        document_managers:
+            default:
+                auto_discover_documents: true
+
+Discovery is enabled automatically when a single document manager is configured
+and uses neither ``mappings`` nor ``auto_mapping``. It requires Symfony 7.4,
+doctrine/persistence 4.1 and doctrine/mongodb-odm 2.12.
+
+A mapping without ``dir`` scopes the discovery to a prefix, which must end with
+a backslash. Classes mapped explicitly by another manager are excluded. This is
+how to split discovered documents between managers:
+
+.. code-block:: yaml
+
+    doctrine_mongodb:
+        document_managers:
+            legacy:
+                mappings:
+                    'App\Legacy\': ~
+            reporting:
+                mappings:
+                    'App\Reporting\': ~
+
+Embedded documents and mapped superclasses are shared between managers, so
+fields inherited from a mapped superclass remain available.
+
+.. warning::
+
+    Only classes seen by the container scan are discovered. Remove the legacy
+    ``exclude: '../src/Document'`` line from ``services.yaml``: documents are
+    excluded from the container automatically.
+
+.. note::
+
+    Only one document manager can discover the documents that no mapping covers.
+    Enabling ``auto_discover_documents`` without a discovery mapping on several
+    managers throws a ``LogicException``.
 
 Custom Types
 ------------
@@ -705,6 +754,11 @@ Full Default Configuration
                     persistent_collection_factory:     ~
                     logging:                           true
                     auto_mapping:                      false
+                    # Registers the document classes discovered by the container scan.
+                    # A mapping without "dir" scopes discovery to its prefix. Enabled
+                    # by default for a single document manager without "mappings" or
+                    # "auto_mapping".
+                    auto_discover_documents:           ~
                     metadata_cache_driver:
                         type:                 ~
                         class:                ~
@@ -827,6 +881,7 @@ Full Default Configuration
                                            repository-factory=""
                                            logging="true"
                                            auto-mapping="false"
+                                           auto-discover-documents=""
                 >
                     <doctrine:metadata-cache-driver type="">
                         <doctrine:class></doctrine:class>
@@ -890,6 +945,7 @@ Full Default Configuration
                 ->repositoryFactory('')
                 ->logging(true)
                 ->autoMapping(false)
+                ->autoDiscoverDocuments(null)
                 ->metadataCacheDriver()
                     ->type(null)
                     ->class(null)

@@ -230,6 +230,7 @@
       <xsd:element name="profiler" type="profiler" minOccurs="0" />
     </xsd:choice>
     <xsd:attribute name="id" type="xsd:string" use="required" />
+    <xsd:attribute name="auto-discover-documents" type="xsd:boolean" />
     <xsd:attribute name="auto-mapping" type="xsd:boolean" />
     <xsd:attribute name="connection" type="xsd:string" />
     <xsd:attribute name="database" type="xsd:string" />

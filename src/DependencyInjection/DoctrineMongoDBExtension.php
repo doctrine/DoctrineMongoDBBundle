@@ -8,10 +8,12 @@ use Composer\InstalledVersions;
 use Doctrine\Bundle\MongoDBBundle\Attribute\AsDocumentListener;
 use Doctrine\Bundle\MongoDBBundle\Attribute\MapDocument;
 use Doctrine\Bundle\MongoDBBundle\DataCollector\ConnectionDiagnostic;
+use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\DocumentAutoDiscoveryPass;
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\FixturesCompilerPass;
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\ServiceRepositoryCompilerPass;
 use Doctrine\Bundle\MongoDBBundle\DependencyInjection\Compiler\TypeProviderPass;
 use Doctrine\Bundle\MongoDBBundle\Fixture\ODMFixtureInterface;
+use Doctrine\Bundle\MongoDBBundle\Mapping\Driver\DiscoveryAttributeDriver;
 use Doctrine\Bundle\MongoDBBundle\Mapping\Driver\XmlDriver;
 use Doctrine\Bundle\MongoDBBundle\Repository\ServiceDocumentRepositoryInterface;
 use Doctrine\Common\DataFixtures\Loader as DataFixturesLoader;
@@ -21,6 +23,7 @@ use Doctrine\ODM\MongoDB\DocumentManager;
 use Doctrine\ODM\MongoDB\Mapping\Annotations;
 use Doctrine\ODM\MongoDB\Mapping\Attribute;
 use Doctrine\ODM\MongoDB\Mapping\Driver\AttributeDriver;
+use Doctrine\Persistence\Mapping\Driver\ClassNames;
 use Doctrine\Persistence\Mapping\Driver\MappingDriverChain;
 use Doctrine\Persistence\Proxy;
 use InvalidArgumentException;
@@ -41,6 +44,7 @@ use Symfony\Component\Config\Loader\FileLoader;
 use Symfony\Component\Console\ArgumentResolver\ValueResolver\ValueResolverInterface as ConsoleValueResolverInterface;
 use Symfony\Component\DependencyInjection\Alias;
 use Symfony\Component\DependencyInjection\Argument\ServiceLocatorArgument;
+use Symfony\Component\DependencyInjection\Attribute\AutoconfigureResourceTag;
 use Symfony\Component\DependencyInjection\ChildDefinition;
 use Symfony\Component\DependencyInjection\ContainerBuilder;
 use Symfony\Component\DependencyInjection\Definition;
@@ -61,16 +65,19 @@ use function array_replace;
 use function array_values;
 use function class_exists;
 use function class_implements;
+use function count;
 use function dirname;
 use function glob;
 use function in_array;
 use function interface_exists;
 use function is_dir;
+use function is_string;
 use function json_encode;
 use function method_exists;
 use function realpath;
 use function sprintf;
 use function str_contains;
+use function str_ends_with;
 
 use const GLOB_NOSORT;
 
@@ -89,6 +96,8 @@ class DoctrineMongoDBExtension extends Extension
     protected $drivers = [];
 
     private static ?string $odmVersion = null;
+
+    private static bool|null $odmClassLocatorSupported = null;
 
     /** @internal */
     public const CONFIGURATION_TAG = 'doctrine.odm.configuration';
@@ -531,6 +540,8 @@ class DoctrineMongoDBExtension extends Extension
             ]);
         });
 
+        $canDiscoverDocuments = self::missingDocumentAutoDiscoveryRequirement() === null;
+
         // Document classes are excluded from the container by default
         foreach (
             [
@@ -551,8 +562,15 @@ class DoctrineMongoDBExtension extends Extension
             ] as $class
         ) {
             if (class_exists($class)) {
-                $container->registerAttributeForAutoconfiguration($class, static function (ChildDefinition $definition, object $attribute): void {
+                $container->registerAttributeForAutoconfiguration($class, static function (ChildDefinition $definition, object $attribute) use ($canDiscoverDocuments): void {
                     $definition->addTag('container.excluded', ['source' => sprintf('with #[%s] attribute', $attribute::class)]);
+
+                    if ($canDiscoverDocuments) {
+                        // addTag() rather than addResourceTag(): "container.excluded"
+                        // is already added above with a more precise source, and
+                        // addResourceTag() would add it a second time.
+                        $definition->addTag(DocumentAutoDiscoveryPass::DOCUMENT_TAG);
+                    }
                 });
             }
         }
@@ -608,10 +626,14 @@ class DoctrineMongoDBExtension extends Extension
      */
     protected function loadDocumentManagers(array $dmConfigs, string|null $defaultDM, string $defaultDB, ContainerBuilder $container, ?string $lazyObjectSetter = null, array $connections = []): void
     {
+        $singleDocumentManager = count($dmConfigs) === 1;
+
         $dms             = [];
         $metadataDrivers = [];
         foreach ($dmConfigs as $name => $documentManager) {
-            $documentManager['name'] = $name;
+            $documentManager['name']                           = $name;
+            [$discoveryPrefixes, $documentManager['mappings']] = $this->separateDiscoveryMappings($name, $documentManager['mappings']);
+
             $this->loadDocumentManager(
                 $documentManager,
                 $defaultDM,
@@ -620,6 +642,11 @@ class DoctrineMongoDBExtension extends Extension
                 $lazyObjectSetter,
                 $connections,
             );
+
+            if ($this->isDocumentAutoDiscoveryEnabled($documentManager, $name, $discoveryPrefixes, $singleDocumentManager)) {
+                $this->registerDocumentAutoDiscoveryDriver($documentManager, $container, $discoveryPrefixes);
+            }
+
             $dms[$name]             = sprintf('doctrine_mongodb.odm.%s_document_manager', $name);
             $metadataDrivers[$name] = new Reference(sprintf('doctrine_mongodb.odm.%s_metadata_driver', $name));
         }
@@ -1010,6 +1037,133 @@ class DoctrineMongoDBExtension extends Extension
 
         $this->loadMappingInformation($documentManager, $container);
         $this->registerMappingDrivers($documentManager, $container);
+    }
+
+    /**
+     * @param array<string, mixed> $documentManager
+     * @param list<string>         $discoveryPrefixes
+     */
+    private function isDocumentAutoDiscoveryEnabled(
+        array $documentManager,
+        string $managerName,
+        array $discoveryPrefixes,
+        bool $singleDocumentManager,
+    ): bool {
+        $autoDiscover = $documentManager['auto_discover_documents'];
+
+        if ($autoDiscover === false) {
+            if ($discoveryPrefixes !== []) {
+                throw new InvalidArgumentException(sprintf('The discovery mappings of the "%s" document manager require "auto_discover_documents" to be enabled.', $managerName));
+            }
+
+            return false;
+        }
+
+        if ($autoDiscover === true || $discoveryPrefixes !== []) {
+            return true;
+        }
+
+        return $singleDocumentManager
+            && $documentManager['mappings'] === []
+            && ! $documentManager['auto_mapping']
+            && self::missingDocumentAutoDiscoveryRequirement() === null;
+    }
+
+    /**
+     * A mapping without "dir" and whose key is a namespace ending with a
+     * backslash declares a prefix whose documents are discovered by the manager.
+     *
+     * @param array<string, mixed> $mappings
+     *
+     * @return array{list<string>, array<string, mixed>} The discovery prefixes and the remaining mappings.
+     */
+    private function separateDiscoveryMappings(string $managerName, array $mappings): array
+    {
+        $prefixes = [];
+        foreach ($mappings as $name => $mappingConfig) {
+            $mapping = (array) $mappingConfig;
+
+            if (($mapping['mapping'] ?? true) === false) {
+                continue;
+            }
+
+            $dir = $mapping['dir'] ?? false;
+            if (is_string($dir) && $dir !== '') {
+                continue;
+            }
+
+            $mappingName = (string) $name;
+            if (! str_contains($mappingName, '\\')) {
+                continue;
+            }
+
+            if (! str_ends_with($mappingName, '\\')) {
+                throw new InvalidArgumentException(sprintf('The discovery mapping "%s" of the "%s" document manager must end with a backslash.', $mappingName, $managerName));
+            }
+
+            $type = $mapping['type'] ?? false;
+            if ($type !== false && $type !== 'attribute') {
+                throw new InvalidArgumentException(sprintf('The discovery mapping "%s" of the "%s" document manager must use the "attribute" type.', $mappingName, $managerName));
+            }
+
+            $prefixes[] = $mappingName;
+            unset($mappings[$name]);
+        }
+
+        return [$prefixes, $mappings];
+    }
+
+    /**
+     * @param array<string, mixed> $documentManager   A configured document manager
+     * @param list<string>         $discoveryPrefixes The prefixes declared by the discovery mappings
+     */
+    private function registerDocumentAutoDiscoveryDriver(array $documentManager, ContainerBuilder $container, array $discoveryPrefixes): void
+    {
+        $missingRequirement = self::missingDocumentAutoDiscoveryRequirement();
+        if ($missingRequirement !== null) {
+            throw new LogicException(sprintf('The "auto_discover_documents" option requires %s.', $missingRequirement));
+        }
+
+        $locatorId  = $this->getObjectManagerElementName($documentManager['name'] . '_auto_discover_class_locator');
+        $driverId   = $this->getObjectManagerElementName($documentManager['name'] . '_auto_discover_metadata_driver');
+        $locatorDef = new Definition(ClassNames::class, [[]]);
+        $locatorDef->addTag(DocumentAutoDiscoveryPass::LOCATOR_TAG, [
+            'document_manager' => $documentManager['name'],
+            'prefixes' => $discoveryPrefixes,
+        ]);
+        $container->setDefinition($locatorId, $locatorDef);
+
+        $container->setDefinition($driverId, new Definition(DiscoveryAttributeDriver::class, [new Reference($locatorId)]));
+
+        $container->getDefinition($this->getObjectManagerElementName($documentManager['name'] . '_metadata_driver'))
+            ->addMethodCall('setDefaultDriver', [new Reference($driverId)]);
+    }
+
+    private static function missingDocumentAutoDiscoveryRequirement(): string|null
+    {
+        if (! class_exists(ClassNames::class)) {
+            return 'doctrine/persistence 4.1 (Doctrine\Persistence\Mapping\Driver\ClassNames)';
+        }
+
+        // Resource tags were added in symfony/dependency-injection 7.3, and the
+        // attributes of abstract resource classes are read since 7.4. The latter
+        // is needed to discover mapped superclasses.
+        /** @phpstan-ignore function.alreadyNarrowedType */
+        if (! method_exists(ContainerBuilder::class, 'findTaggedResourceIds') || ! class_exists(AutoconfigureResourceTag::class)) {
+            return 'symfony/dependency-injection 7.4 (resource tags on abstract classes)';
+        }
+
+        if (! self::isOdmClassLocatorSupported()) {
+            return 'doctrine/mongodb-odm 2.12 (AttributeDriver accepting a ClassLocator)';
+        }
+
+        return null;
+    }
+
+    private static function isOdmClassLocatorSupported(): bool
+    {
+        // Older ODM versions cast the locator to an array of paths instead of using it.
+        return self::$odmClassLocatorSupported ??= (new AttributeDriver(new ClassNames([])))->getPaths() === [];
     }
 
     protected function getObjectManagerElementName(string $name): string
