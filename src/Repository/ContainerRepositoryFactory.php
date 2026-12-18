@@ -81,7 +81,7 @@ final class ContainerRepositoryFactory implements RepositoryFactory
      */
     private function getOrCreateRepository(DocumentManager $documentManager, ClassMetadata $metadata): ObjectRepository
     {
-        $repositoryKey = $metadata->getName() . spl_object_id($documentManager);
+        $repositoryKey = $metadata->getName() . ':' . spl_object_id($documentManager);
         if (isset($this->managedRepositories[$repositoryKey])) {
             /** @phpstan-var ObjectRepository<T> */
             return $this->managedRepositories[$repositoryKey];
