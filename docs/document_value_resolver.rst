@@ -75,6 +75,69 @@ the cache is warmed up. A function whose compiler throws is then called through 
 evaluator instead, so declaring a throwing compiler is safe: it only keeps the
 expression from being fully compiled.
 
+Using a closure instead of an expression
+----------------------------------------
+
+.. versionadded:: 5.7
+
+    Support for closures in the ``expr`` option requires ``symfony/doctrine-bridge``
+    8.2 or higher. With older versions of the bridge, passing a closure throws an
+    ``InvalidArgumentException``.
+
+The ``expr`` option of ``#[MapDocument]`` also accepts a closure, which is
+called instead of the ExpressionLanguage evaluator. The closure receives the
+request, or the command input for a console command, and the document
+repository as arguments, and returns the document, an iterable of documents or
+``null``:
+
+.. code-block:: php
+
+    // VisitController.php
+    use App\Document\Visit;
+    use Doctrine\Bundle\MongoDBBundle\Attribute\MapDocument;
+    use Doctrine\ODM\MongoDB\Repository\DocumentRepository;
+    use Symfony\Component\HttpFoundation\Request;
+
+    class VisitController
+    {
+        public function index(
+            #[MapDocument(
+                class: Visit::class,
+                expr: static fn (Request $request, DocumentRepository $repository): iterable => $repository->findLatest($request->attributes->get('user_id')),
+            )]
+            iterable $visits,
+        ) {
+            // ...
+        }
+    }
+
+When the controller argument is a single document, the closure returns it or
+``null``. A closure can add conditions that an expression cannot express:
+
+.. code-block:: php
+
+    // ProductController.php
+    use App\Document\Product;
+    use Doctrine\Bundle\MongoDBBundle\Attribute\MapDocument;
+    use Doctrine\ODM\MongoDB\Repository\DocumentRepository;
+    use Symfony\Component\HttpFoundation\Request;
+
+    class ProductController
+    {
+        public function show(
+            #[MapDocument(
+                class: Product::class,
+                expr: static fn (Request $request, DocumentRepository $repository): ?Product => $repository->findOneBy([
+                    'slug' => $request->attributes->get('slug'),
+                    'published' => true,
+                ]),
+            )]
+            Product $product,
+        ) {
+            // ...
+        }
+    }
+
 Console commands
 ----------------
 
@@ -104,3 +167,6 @@ higher is installed, where the ``security.expression_language_provider`` service
 exists, and when the Security component is in use. With older versions,
 ``#[MapDocument]`` expressions keep working, but the security functions are not
 available in them.
+
+Using a closure in the ``expr`` option requires ``symfony/doctrine-bridge`` 8.2
+or higher, independently of the version of the bundle. See the section above.

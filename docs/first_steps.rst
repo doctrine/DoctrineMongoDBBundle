@@ -217,10 +217,10 @@ to easily fetch objects based on multiple conditions:
         ['price' => 'ASC']
     );
 
-Automatically Fetching Objects (DocumentValueResolver)
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+Automatically Fetching Objects (Value Resolver)
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
-In many cases, you can use the ``DocumentValueResolver`` to do the query for
+In many cases, you can let the document value resolver do the query for
 you automatically! You can simplify the controller to:
 
 .. code-block:: php
@@ -285,7 +285,7 @@ using the ``MapDocument`` attribute:
             #[MapDocument(disabled: true)]
             User $user
         ): Response {
-            // User is not resolved by the DocumentValueResolver
+            // User is not resolved by the document value resolver
             // ...
         }
 
@@ -359,6 +359,11 @@ This can also be used to help resolve multiple arguments:
 In the example above, the ``$product`` argument is handled automatically,
 but ``$comment`` is configured with the attribute since they cannot both follow
 the default convention.
+
+Since ``symfony/doctrine-bridge`` 8.2, the ``expr`` option also accepts a
+closure to customize the query used to fetch the document. See
+:doc:`document_value_resolver` for an example and for the variables available
+in expressions.
 
 MapDocument Options
 ~~~~~~~~~~~~~~~~~~~
