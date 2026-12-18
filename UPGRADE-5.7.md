@@ -1,6 +1,14 @@
 UPGRADE from 5.6 to 5.7
 =======================
 
+PHP 8.2 is required
+-------------------
+
+The bundle now requires PHP 8.2 or newer. Recent versions of `ext-mongodb`
+require PHP 8.2, so PHP 8.1 can no longer run a supported extension. Following
+the Doctrine policy, raising the PHP version floor is not considered a backward
+compatibility break.
+
 Ordering document listeners
 ---------------------------
 

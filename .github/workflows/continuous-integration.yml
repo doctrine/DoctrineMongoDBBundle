@@ -22,11 +22,9 @@ jobs:
       fail-fast: false
       matrix:
         php-version:
-          - "8.1"
           - "8.2"
-          - "8.3"
           - "8.4"
-          - "8.5"
+          - "8.6"
         symfony-require:
           - ""
         driver-version:
@@ -40,7 +38,7 @@ jobs:
         include:
           # Tests the lowest set of dependencies
           - dependencies: "lowest"
-            php-version: "8.1"
+            php-version: "8.2"
             driver-version: "1.21.0"
 
           # Test Symfony LTS
