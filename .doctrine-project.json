@@ -4,16 +4,26 @@
     "slug": "doctrine-mongodb-bundle",
     "versions": [
         {
-            "name": "5.6",
-            "branchName": "5.6.x",
+            "name": "5.8",
+            "branchName": "5.8.x",
             "slug": "latest",
             "upcoming": true
         },
         {
-            "name": "5.5",
-            "branchName": "5.5.x",
-            "slug": "5.5",
+            "name": "5.7",
+            "branchName": "5.7.x",
+            "slug": "5.7",
             "current": true
+        },
+        {
+            "name": "5.6",
+            "branchName": "5.6.x",
+            "slug": "5.6"
+        },
+        {
+            "name": "5.5",
+            "slug": "5.5",
+            "maintained": false
         },
         {
             "name": "5.4",
