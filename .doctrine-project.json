@@ -17,8 +17,8 @@
         },
         {
             "name": "5.6",
-            "branchName": "5.6.x",
-            "slug": "5.6"
+            "slug": "5.6",
+            "maintained": false
         },
         {
             "name": "5.5",
